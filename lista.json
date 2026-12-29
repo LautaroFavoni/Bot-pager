@@ -1,0 +1,25 @@
+{
+ "fecha": "2026-12-28",
+ "monedas": [
+  "BTC",
+  "ETH",
+  "BNB",
+  "XRP",
+  "SOL",
+  "TRX",
+  "ZEC",
+  "DOGE",
+  "LINK",
+  "ADA",
+  "XLM",
+  "BCH",
+  "LTC",
+  "NEAR",
+  "UNI",
+  "AVAX",
+  "SUI",
+  "TAO",
+  "HBAR",
+  "SHIB"
+ ]
+}
