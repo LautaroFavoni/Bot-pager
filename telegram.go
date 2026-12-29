@@ -112,6 +112,9 @@ func responder(e *EstadoI, txt string) string {
 		for _, k := range nombresIntra {
 			t += "\n" + k + ": " + descIntra[k]
 		}
+		t += "\nmezcla: los $100 en partes iguales entre las intradia, sin azar" +
+			"\ntasa: compra BTC y vende en corto lo mismo; cobra la financiacion cada 8 horas" +
+			"\nahorro: compra $5 de BTC por semana y no vende"
 		return t + "\nIntradia opera " + strings.Join(monedasIntra, ", ") + " (la grilla, solo BTC)."
 	case "avisos":
 		if len(c) == 2 && (c[1] == "resumen" || c[1] == "todo" || c[1] == "cierres" || c[1] == "nada") {
@@ -203,6 +206,16 @@ func resumir(e *EstadoI) string {
 	return fmt.Sprintf("%s\nDesde el ultimo resumen: %d cierres, %s", resumenI(e, e.Precio), n, plata(g))
 }
 
+func unir(ts ...string) string {
+	var o []string
+	for _, t := range ts {
+		if t != "" {
+			o = append(o, t)
+		}
+	}
+	return strings.Join(o, "\n\n")
+}
+
 type mensaje struct {
 	ID      int64 `json:"update_id"`
 	Message *struct {
@@ -253,7 +266,7 @@ func escuchar() error {
 				if err := anotarI(ops); err != nil {
 					fmt.Println("csv:", err)
 				}
-				if t := filtrar(ops, e.Avisos) + e.aResumen; t != "" {
+				if t := unir(filtrar(ops, e.Avisos), e.aResumen, e.aviso); t != "" {
 					Avisar(t)
 				}
 			}

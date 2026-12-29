@@ -1,5 +1,5 @@
 // bot-paper: corre en papel las estrategias congeladas 1 (regla) y 2 (modelo),
-// y siete cuentas intradia. Plata ficticia, sin ordenes.
+// y ocho cuentas intradia, mas tasa, ahorro y mezcla. Plata ficticia, sin ordenes.
 package main
 
 import (

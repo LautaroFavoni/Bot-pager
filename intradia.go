@@ -29,8 +29,9 @@ const (
 )
 
 var monedasIntra = []string{"BTC", "ETH", "SOL", "LINK", "AVAX", "SUI"}
-var nombresIntra = []string{"bollinger5", "vwap5", "ema5", "ruptura15", "rsi1h", "grilla", "azar"}
+var nombresIntra = []string{"bollinger5", "vwap5", "ema5", "combo5", "ruptura15", "rsi1h", "grilla", "azar"}
 var descIntra = map[string]string{
+	"combo5":     "scalper 5 min: Bollinger, VWAP y tendencia de 200 horas, las tres a la vez",
 	"bollinger5": "scalper 5 min: compra bajo la banda de Bollinger y sale en la del medio",
 	"vwap5":      "scalper 5 min: precio muy lejos del VWAP del dia, apuesta a que vuelve",
 	"ema5":       "scalper 5 min: retroceso a la EMA 21 a favor de la tendencia",
@@ -72,14 +73,18 @@ type Op struct {
 	Cierre              bool
 }
 type EstadoI struct {
-	Inicio   int64
-	Ultima   map[string]int64 // por moneda+marco, ultima vela procesada
-	Precio   map[string]float64
-	Cuentas  map[string]*CuentaI
-	Ops      []Op // las ultimas 1000
-	Avisos   string
-	aResumen string
-	Resumen  int64 // hasta cuando se informo en el resumen
+	Inicio          int64
+	Ultima          map[string]int64 // por moneda+marco, ultima vela procesada
+	Precio          map[string]float64
+	Cuentas         map[string]*CuentaI
+	Ops             []Op // las ultimas 1000
+	Avisos          string
+	Media1h         map[string]float64 // media de 200 horas, para combo5
+	MezclaBase      map[string]float64
+	Tasa            *Tasa
+	Ahorro          *Ahorro
+	aResumen, aviso string
+	Resumen         int64 // hasta cuando se informo en el resumen
 }
 
 func nuevoI() *EstadoI {
@@ -391,9 +396,18 @@ func (e *EstadoI) paso5(s string, h []Vela) {
 		e.abrir("bollinger5", s, t, 1, u.C, .02*u.C, 0, 0, 288)
 	}
 
+	// Combinada: las dos senales de compra y a favor de la tendencia. Misma salida que Bollinger.
+	vw, ds, n := vwapDia(h)
+	e.manejar("combo5", s, u)
+	if x := e.Cuentas["combo5"].Pos[s]; x != nil && u.T >= x.Desde && u.C > m {
+		e.cerrar("combo5", s, t, u.C, 1, "SALE EN LA MEDIA")
+	}
+	if ten := e.Media1h[s]; ten > 0 && u.C > ten && u.C < m-2*sd && n >= 24 && ds > 0 && (u.C-vw)/ds < -2.5 {
+		e.abrir("combo5", s, t, 1, u.C, .02*u.C, 0, 0, 288)
+	}
+
 	// VWAP: entra a mas de 2,5 desvios, sale en el VWAP, stop de 3 ATR, maximo 4 horas.
 	e.manejar("vwap5", s, u)
-	vw, ds, n := vwapDia(h)
 	if x := e.Cuentas["vwap5"].Pos[s]; x != nil && u.T >= x.Desde && x.Lado*(u.C-vw) >= 0 {
 		e.cerrar("vwap5", s, t, u.C, 1, "SALE EN EL VWAP")
 	}
@@ -425,6 +439,10 @@ func (e *EstadoI) paso1h(s string, h []Vela) {
 	e.manejar("rsi1h", s, u)
 	e.manejar("azar", s, u)
 	r, m, at := rsi(c, 2), media(ult(c, 200)), atr(h, 24)
+	if e.Media1h == nil {
+		e.Media1h = map[string]float64{}
+	}
+	e.Media1h[s] = m
 	if x := e.Cuentas["rsi1h"].Pos[s]; x != nil && u.T >= x.Desde && ((x.Lado > 0 && r > 60) || (x.Lado < 0 && r < 40)) {
 		e.cerrar("rsi1h", s, u.T, u.C, 1, "SALE POR RSI")
 	}
@@ -559,6 +577,7 @@ func Intradia(e *EstadoI) ([]Op, error) {
 		}
 		e.Ultima[t.s+t.k] = t.v[mi].T
 	}
+	e.aviso = e.paralelas()
 	return append([]Op(nil), e.Ops[antes:]...), nil
 }
 
@@ -596,7 +615,7 @@ func resumenI(e *EstadoI, p map[string]float64) string {
 			t += " | TERMINADA"
 		}
 	}
-	return t
+	return t + resumenParalelas(e, p)
 }
 func posicionesI(e *EstadoI, p map[string]float64) string {
 	var l []string

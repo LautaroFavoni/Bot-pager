@@ -130,6 +130,18 @@ func TestEscuchar(t *testing.T) {
 	ahora = func() time.Time { return reloj }
 	defer func() { ahora = func() time.Time { return time.Now().UTC() } }()
 	falla := false
+	fut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/fapi") {
+			w.WriteHeader(451)
+			return
+		}
+		fmt.Fprintf(w, `{"code":"0","data":[{"fundingTime":"%d","realizedRate":"0.001"},{"fundingTime":"%d","realizedRate":"0.5e-3"}]}`,
+			time.Date(2027, 1, 5, 16, 0, 0, 3e6, time.UTC).UnixMilli(), time.Date(2027, 1, 5, 8, 0, 0, 0, time.UTC).UnixMilli())
+	}))
+	defer fut.Close()
+	b0, k0 := futBinance, futOKX
+	futBinance, futOKX = fut.URL, fut.URL
+	defer func() { futBinance, futOKX = b0, k0 }()
 	bin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "price") {
 			fmt.Fprint(w, `{"price":"100"}`)
@@ -174,6 +186,24 @@ func TestEscuchar(t *testing.T) {
 	if _, ops, err := vuelta(e); err != nil || len(ops) > 0 {
 		t.Fatal("proceso dos veces la misma vela", err, ops)
 	}
+	igual(t, "tasa al abrir", e.Tasa.Valor, 100-50*costoAmbos)
+	igual(t, "ahorro", e.Ahorro.Valor(100), 100-5*.001)
+	igual(t, "mezcla", e.Mezcla(e.Precio), 100)
+	vuelve := reloj
+	reloj = time.Date(2027, 1, 5, 16, 5, 30, 0, time.UTC)
+	x, _, err := vuelta(e)
+	if err != nil || x.Tasa.Cobros != 1 || x.Tasa.Fuente != "OKX" || x.Ahorro.Compras != 1 {
+		t.Fatal("cobro de tasa", err, x.Tasa, x.Ahorro)
+	}
+	igual(t, "cobro", x.Tasa.Ganado, 50*.001)
+	if x, _, err = vuelta(x); err != nil || x.Tasa.Cobros != 1 {
+		t.Fatal("cobro dos veces")
+	}
+	reloj = time.Date(2027, 1, 12, 16, 5, 30, 0, time.UTC)
+	if x, _, err = vuelta(x); err != nil || x.Ahorro.Compras != 2 || !strings.Contains(x.aviso, "tasa") {
+		t.Fatal("semana", err, x.Ahorro, x.aviso)
+	}
+	reloj = vuelve
 	falla = true
 	reloj = reloj.Add(time.Hour)
 	if n, _, err := vuelta(e); err == nil || n != e {
@@ -236,13 +266,20 @@ func TestHistorial5(t *testing.T) {
 	e := nuevoI()
 	e.Inicio = v[0].T
 	for i := 500; i < len(v); i++ {
+		if i >= 2400 {
+			q := 0.0
+			for _, x := range v[i-2399 : i+1] {
+				q += x.C / 2400
+			}
+			e.Media1h = map[string]float64{"BTC": q}
+		}
 		e.paso5("BTC", v[i+1-500:i+1])
 		if i%(288*60) == 0 {
 			t.Log(time.UnixMilli(v[i].T).UTC().Format("2006-01-02"), strings.ReplaceAll(resumenI(e, e.Precio), "\n", " ; "))
 		}
 	}
 	d := float64(len(v)-500) / 288
-	for _, n := range nombresIntra[:3] {
+	for _, n := range nombresIntra[:4] {
 		a := e.Cuentas[n]
 		t.Logf("%s $%.2f ops %d (%.2f/dia) ganadas %d%% costos %.2f term %v", n, a.Valor(e.Precio), a.Ops, float64(a.Ops)/d, 100*a.Ganadas/max(a.Ops, 1), a.Costos, a.Terminada)
 	}
@@ -277,4 +314,42 @@ func TestAzar(t *testing.T) {
 	}
 	sort.Float64s(o)
 	t.Log(o, "media", media(o))
+}
+
+// Un estado guardado por la version anterior, con una posicion abierta, tiene que seguir igual.
+func TestEstadoViejo(t *testing.T) {
+	t.Setenv("BOT_DIR", t.TempDir())
+	viejo := `{"Inicio":1,"Ultima":{"BTC5m":5},"Precio":{"BTC":100},"Cuentas":{"ema5":{"Saldo":99.96,"Pos":{"BTC":{"Lado":1,"Entrada":100,"USD":25,"Stop":99}},"Lotes":{}}},"Ops":null,"Avisos":"todo","Resumen":7}`
+	if err := os.WriteFile(filepath.Join(dir(), "intradia.json"), []byte(viejo), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := cargarI()
+	if err != nil || e.Cuentas["ema5"].Saldo != 99.96 || e.Cuentas["ema5"].Pos["BTC"].Stop != 99 || e.Avisos != "todo" || e.Cuentas["combo5"].Saldo != 100 {
+		t.Fatal(err, e)
+	}
+	e.paralelas()
+	igual(t, "mezcla arranca en 100", e.Mezcla(e.Precio), 100)
+}
+
+func TestHistorialTasa(t *testing.T) {
+	v, f := leerCSV(t, "BTC5"), leerCSV(t, "tasa")
+	px := map[int64]float64{}
+	for _, x := range v {
+		px[x.T] = x.O
+	}
+	e := nuevoI()
+	e.Tasa = &Tasa{Valor: 100}
+	aj := 0
+	for _, x := range f {
+		p := px[x.T]
+		if p == 0 {
+			continue
+		}
+		if e.Tasa.Ref == 0 || math.Abs(p/e.Tasa.Ref-1) >= desvioTasa {
+			e.Tasa.ajustar(p)
+			aj++
+		}
+		e.cobrar(cobro{x.T, x.O}, p)
+	}
+	t.Logf("tasa $%.2f cobros %d ganado %.2f costos %.2f ajustes %d", e.Tasa.Valor, e.Tasa.Cobros, e.Tasa.Ganado, e.Tasa.Costos, aj)
 }

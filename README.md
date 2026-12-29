@@ -1,7 +1,7 @@
 # bot-paper
 
 Corre en papel, con USD 100 ficticios cada una, la regla de tendencia (estrategia 1) y el modelo de 27 señales (estrategia 2).
-Aparte corre siete cuentas intradía, también en papel, y contesta comandos por Telegram.
+Aparte corre ocho cuentas intradía más `tasa`, `ahorro` y `mezcla`, también en papel, y contesta comandos por Telegram.
 No lleva claves de ningún exchange ni código para mandar órdenes.
 
 ## Instalar
@@ -31,13 +31,20 @@ Costo por lado: 0,07% (futuros) y 0,10% en la grilla. Se cierran si bajan a USD 
 | bollinger5 | 5 min | compra al cruzar bajo la banda 20,2; sale en la media; stop 2% |
 | vwap5 | 5 min | entra a más de 2,5 desvíos del VWAP del día; sale en el VWAP; stop 3 ATR; máximo 4 h |
 | ema5 | 5 min | EMAs 9/21/55 ordenadas y retroceso a la de 21; stop 1,5 ATR; objetivo 1,2R |
+| combo5 | 5 min | Bollinger y VWAP a la vez, con el precio sobre la media de 200 h; sale como bollinger5 |
 | ruptura15 | 15 min | cuerpo, volumen, EMAs, VWAP y máximo de 20 velas; mitad a 1,5R y resto a 3,7R |
 | rsi1h | 1 h | RSI de 2 velas <10 o >90 a favor de la media de 200; stop 3 ATR |
 | grilla | 15 min | 10 compras de BTC cada 2% de baja; vende 2% arriba; sin stop |
 | azar | 1 h | entra al azar: es la vara de comparación |
 
-En el historial las seis primeras perdieron. Están para comparar, no para copiar con plata real.
-No se descuenta el costo de financiación de los futuros, y si una vela toca stop y objetivo se cuenta el stop.
+Aparte, sin adivinar la próxima vela:
+
+- `tasa`: $50 en BTC y un corto por la misma cantidad; cobra o paga la financiación cada 8 h (Binance; si no responde, OKX). Se reequilibra si BTC se mueve 25%. No incluye diferencia entre spot y futuro, impuestos ni riesgo del exchange.
+- `ahorro`: compra $5 de BTC por semana, sin vender.
+- `mezcla`: reparte $100 en partes iguales entre las intradía, sin `azar`.
+
+En el historial todas las de la tabla, salvo `azar` según el sorteo, perdieron. Están para comparar, no para copiar con plata real.
+En las cuentas de la tabla no se descuenta la financiación de los futuros, y si una vela toca stop y objetivo se cuenta el stop.
 
 ## Usar
 
