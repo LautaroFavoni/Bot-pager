@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ] || { echo "Correlo con sudo"; exit 1; }
 if [ "${1:-}" = borrar ]; then
-  systemctl disable --now bot-paper-diario.timer bot-paper-controlar.timer 2>/dev/null || true
-  rm -f /etc/systemd/system/bot-paper@.service /etc/systemd/system/bot-paper-{diario,controlar}.timer /usr/local/bin/bot-paper
+  systemctl disable --now bot-paper.service bot-paper-diario.timer bot-paper-controlar.timer 2>/dev/null || true
+  rm -f /etc/systemd/system/bot-paper.service /etc/systemd/system/bot-paper@.service /etc/systemd/system/bot-paper-{diario,controlar}.timer /usr/local/bin/bot-paper
   systemctl daemon-reload
   echo "Listo. Quedan los datos en /var/lib/bot-paper y la configuracion en /etc/bot-paper.env"
   exit 0
@@ -63,8 +63,38 @@ Unit=bot-paper@controlar.service
 [Install]
 WantedBy=timers.target
 U
+cat > /etc/systemd/system/bot-paper.service <<'U'
+[Unit]
+Description=bot-paper: intradia y comandos de Telegram, siempre prendido (plata ficticia)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+[Service]
+ExecStart=/usr/local/bin/bot-paper escuchar
+Restart=always
+RestartSec=10
+EnvironmentFile=/etc/bot-paper.env
+Environment=BOT_DIR=/var/lib/bot-paper
+DynamicUser=yes
+User=bot-paper
+StateDirectory=bot-paper
+StateDirectoryMode=0700
+ProtectHome=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=256M
+[Install]
+WantedBy=multi-user.target
+U
 systemctl daemon-reload
+systemctl enable bot-paper.service
+systemctl restart bot-paper.service
 systemctl enable --now bot-paper-diario.timer bot-paper-controlar.timer
 echo "Instalado. Prueba sin guardar nada:"
 BOT_DIR=/var/lib/bot-paper /usr/local/bin/bot-paper simular || echo "No pudo leer los precios: pasame el mensaje de arriba"
 systemctl list-timers 'bot-paper*' --no-pager
+sleep 8
+if systemctl is-active --quiet bot-paper.service; then echo "OK: bot-paper esta prendido 24/7"; else echo "El servicio no arranco:"; fi
+journalctl -u bot-paper.service -n 8 --no-pager
+grep -q '^TELEGRAM_TOKEN=.' /etc/bot-paper.env && grep -q '^TELEGRAM_CHAT=.' /etc/bot-paper.env || echo "Falta Telegram: completa /etc/bot-paper.env y corre: sudo systemctl restart bot-paper"

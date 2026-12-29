@@ -1,6 +1,7 @@
 # bot-paper
 
 Corre en papel, con USD 100 ficticios cada una, la regla de tendencia (estrategia 1) y el modelo de 27 señales (estrategia 2).
+Aparte corre siete cuentas intradía, también en papel, y contesta comandos por Telegram.
 No lleva claves de ningún exchange ni código para mandar órdenes.
 
 ## Instalar
@@ -8,12 +9,42 @@ No lleva claves de ningún exchange ni código para mandar órdenes.
     git clone https://github.com/LautaroFavoni/Bot-pager.git
     cd Bot-pager && sudo ./instalar.sh
 
+## Actualizar
+
+    cd ~/Bot-pager && git pull && sudo ./instalar.sh
+
+Los saldos se conservan.
+
+## Comandos de Telegram
+
+`/estado` `/posiciones` `/operaciones` `/hoy` `/estrategias` `/avisos resumen|cierres|todo|nada`
+
+Sólo contesta al número de chat de `/etc/bot-paper.env`. Si cambiás ese archivo: `sudo systemctl restart bot-paper`.
+
+## Cuentas intradía
+
+USD 100 cada una, 25% por posición, hasta 4 a la vez, sin apalancar. BTC, ETH, SOL, LINK, AVAX y SUI (la grilla, sólo BTC).
+Costo por lado: 0,07% (futuros) y 0,10% en la grilla. Se cierran si bajan a USD 50.
+
+| Cuenta | Velas | Qué hace |
+|---|---|---|
+| bollinger5 | 5 min | compra al cruzar bajo la banda 20,2; sale en la media; stop 2% |
+| vwap5 | 5 min | entra a más de 2,5 desvíos del VWAP del día; sale en el VWAP; stop 3 ATR; máximo 4 h |
+| ema5 | 5 min | EMAs 9/21/55 ordenadas y retroceso a la de 21; stop 1,5 ATR; objetivo 1,2R |
+| ruptura15 | 15 min | cuerpo, volumen, EMAs, VWAP y máximo de 20 velas; mitad a 1,5R y resto a 3,7R |
+| rsi1h | 1 h | RSI de 2 velas <10 o >90 a favor de la media de 200; stop 3 ATR |
+| grilla | 15 min | 10 compras de BTC cada 2% de baja; vende 2% arriba; sin stop |
+| azar | 1 h | entra al azar: es la vara de comparación |
+
+En el historial las seis primeras perdieron. Están para comparar, no para copiar con plata real.
+No se descuenta el costo de financiación de los futuros, y si una vela toca stop y objetivo se cuenta el stop.
+
 ## Usar
 
     sudo bot-paper ver                          # saldos, posiciones y stops
     sudo bot-paper simular                      # qué haría ahora, sin guardar nada
     sudo systemctl start bot-paper@diario       # corre la revisión ahora
-    journalctl -u 'bot-paper@*' -n 50           # registro
+    journalctl -u 'bot-paper*' -n 50           # registro
     sudo cat /var/lib/bot-paper/operaciones.csv
     sudo ./instalar.sh borrar
 

@@ -1,4 +1,5 @@
-// bot-paper: corre en papel las estrategias congeladas 1 (regla) y 2 (modelo). Plata ficticia, sin ordenes.
+// bot-paper: corre en papel las estrategias congeladas 1 (regla) y 2 (modelo),
+// y siete cuentas intradia. Plata ficticia, sin ordenes.
 package main
 
 import (
@@ -225,6 +226,9 @@ func diario(simular bool) error {
 			return err
 		}
 	}
+	if i, err := cargarI(); err == nil && i.Inicio > 0 {
+		msg += "\n\n" + resumenI(i, i.Precio)
+	}
 	Avisar(msg)
 	return nil
 }
@@ -264,26 +268,43 @@ func controlar() error {
 	return nil
 }
 
-func ver() error {
+// textoDiario arma el estado de las estrategias 1 y 2 con precios del momento.
+func textoDiario(conPos bool) (string, error) {
 	e, err := cargar()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if e.Ultimo == "" {
-		fmt.Println("Todavia no corrio ninguna revision.")
-		return nil
+		return "Las estrategias diarias todavia no corrieron.", nil
 	}
 	p, err := Precios(claves(enCartera(e)))
 	if err != nil {
+		return "", err
+	}
+	t := "DIARIAS desde " + e.Inicio + ", ultima revision " + e.Ultimo + "\n" + resumen(e, p)
+	if conPos {
+		for _, n := range nombres {
+			for _, s := range claves(e.Cuentas[n].Pos) {
+				x := e.Cuentas[n].Pos[s]
+				t += fmt.Sprintf("\n%s %s: entro %.6g, ahora %.6g (%+.1f%%), stop %.6g", n, s, x.Entrada, p[s], (p[s]/x.Entrada-1)*100, x.Entrada*(1-stopPct))
+			}
+		}
+	}
+	return t, nil
+}
+
+func ver() error {
+	t, err := textoDiario(true)
+	if err != nil {
 		return err
 	}
-	fmt.Println("Desde", e.Inicio, "- ultima revision", e.Ultimo)
-	fmt.Println(resumen(e, p))
-	for _, n := range nombres {
-		for _, s := range claves(e.Cuentas[n].Pos) {
-			x := e.Cuentas[n].Pos[s]
-			fmt.Printf("  %s %s entrada %.6g, ahora %.6g (%+.1f%%), stop %.6g\n", n, s, x.Entrada, p[s], (p[s]/x.Entrada-1)*100, x.Entrada*(1-stopPct))
-		}
+	i, err := cargarI()
+	if err != nil {
+		return err
+	}
+	fmt.Println(t + "\n\n" + resumenI(i, i.Precio))
+	if x := posicionesI(i, i.Precio); x != "" {
+		fmt.Println(x)
 	}
 	return nil
 }
@@ -299,6 +320,8 @@ func main() {
 		err = ver()
 	case "simular":
 		err = diario(true)
+	case "escuchar":
+		err = escuchar()
 	case "aviso":
 		Avisar("bot-paper: prueba de aviso")
 	case "diario", "controlar":
@@ -317,7 +340,7 @@ func main() {
 			os.Exit(1)
 		}
 	default:
-		fmt.Println("uso: bot-paper diario | controlar | ver | simular | aviso")
+		fmt.Println("uso: bot-paper escuchar | diario | controlar | ver | simular | aviso")
 		os.Exit(2)
 	}
 	if err != nil {
