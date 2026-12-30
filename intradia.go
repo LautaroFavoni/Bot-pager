@@ -83,6 +83,7 @@ type EstadoI struct {
 	MezclaBase      map[string]float64
 	Tasa            *Tasa
 	Ahorro          *Ahorro
+	Horas           *Horarias `json:",omitempty"`
 	aResumen, aviso string
 	Resumen         int64 // hasta cuando se informo en el resumen
 }
@@ -577,7 +578,7 @@ func Intradia(e *EstadoI) ([]Op, error) {
 		}
 		e.Ultima[t.s+t.k] = t.v[mi].T
 	}
-	e.aviso = e.paralelas()
+	e.aviso = unir(e.paralelas(), e.horarias())
 	return append([]Op(nil), e.Ops[antes:]...), nil
 }
 
@@ -615,7 +616,7 @@ func resumenI(e *EstadoI, p map[string]float64) string {
 			t += " | TERMINADA"
 		}
 	}
-	return t + resumenParalelas(e, p)
+	return t + resumenHoras(e, p) + resumenParalelas(e, p)
 }
 func posicionesI(e *EstadoI, p map[string]float64) string {
 	var l []string
@@ -637,6 +638,9 @@ func posicionesI(e *EstadoI, p map[string]float64) string {
 			}
 			l = append(l, fmt.Sprintf("%s: %d compras de BTC por $%.2f, hoy valen $%.2f", n, len(a.Lotes), c, v))
 		}
+	}
+	if x := posicionesH(e, p); x != "" {
+		l = append(l, x)
 	}
 	return strings.Join(l, "\n")
 }

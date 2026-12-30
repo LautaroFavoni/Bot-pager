@@ -37,6 +37,11 @@ Costo por lado: 0,07% (futuros) y 0,10% en la grilla. Se cierran si bajan a USD 
 | grilla | 15 min | 10 compras de BTC cada 2% de baja; vende 2% arriba; sin stop |
 | azar | 1 h | entra al azar: es la vara de comparación |
 
+Dos cuentas más, sobre las 20 monedas, que se revisan en cada cierre de hora y arrancaron 24 horas atrás:
+
+- `duo`: la regla de tendencia y, con los dólares libres, compras de 12,5% (hasta 4) cuando una moneda cae en una hora más de 6 desvíos con el triple de volumen; vende a las 24 h. Costo 0,15% por lado.
+- `latino`: indicadores de TradingLatino en velas diarias. Entra a favor de las EMAs 10/55 cuando gira el Squeeze Momentum con ADX sobre 23 y subiendo; stop 1,5 ATR, objetivo 3 ATR; 25% por posición, compra y corto. Costo 0,10% por lado, sin financiación. Usa sólo los indicadores: no mira soportes ni volumen por precio.
+
 Aparte, sin adivinar la próxima vela:
 
 - `tasa`: $50 en BTC y un corto por la misma cantidad; cobra o paga la financiación cada 8 h (Binance; si no responde, OKX). Se reequilibra si BTC se mueve 25%. No incluye diferencia entre spot y futuro, impuestos ni riesgo del exchange.

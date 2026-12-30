@@ -69,7 +69,7 @@ func responder(e *EstadoI, txt string) string {
 		}
 		p, nota := e.Precio, ""
 		if e.Inicio > 0 { // precios del momento
-			if q, err := Precios(monedasIntra); err == nil {
+			if q, err := Precios(e.monedasAbiertas()); err == nil {
 				p = q
 			} else {
 				nota = "\n(precios de la ultima vela)"
@@ -96,7 +96,7 @@ func responder(e *EstadoI, txt string) string {
 		n := ahora().In(arg)
 		d := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, arg).UnixMilli()
 		t := "Cerradas hoy (sin contar lo abierto)"
-		for _, k := range nombresIntra {
+		for _, k := range append(append([]string(nil), nombresIntra...), "duo", "latino") {
 			c, s := 0, 0.0
 			for _, o := range e.Ops {
 				if o.Cuenta == k && o.Cierre && o.T >= d {
@@ -112,6 +112,8 @@ func responder(e *EstadoI, txt string) string {
 		for _, k := range nombresIntra {
 			t += "\n" + k + ": " + descIntra[k]
 		}
+		t += "\nduo: regla de tendencia mas compras tras caidas violentas (vende a las 24 h), 20 monedas" +
+			"\nlatino: Squeeze Momentum, ADX y EMAs 10/55 en velas diarias, compra y vende en corto, 20 monedas"
 		t += "\nmezcla: los $100 en partes iguales entre las intradia, sin azar" +
 			"\ntasa: compra BTC y vende en corto lo mismo; cobra la financiacion cada 8 horas" +
 			"\nahorro: compra $5 de BTC por semana y no vende"
