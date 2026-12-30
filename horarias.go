@@ -11,6 +11,7 @@ import (
 // duo y latino: 20 monedas, se procesan en cada cierre de hora.
 // duo = la regla de tendencia mas compras despues de caidas violentas, en una sola cuenta y sin deuda.
 // latino = indicadores de TradingLatino en velas diarias, compra y vende en corto.
+// latino_be = las mismas entradas; al ganar lo que arriesgaba cierra la mitad y mueve el stop a la entrada.
 const (
 	horasReb   = 720   // ventana para medir el movimiento y el volumen normales
 	caidaReb   = 6.0   // desvios que tiene que caer en una hora
@@ -36,6 +37,7 @@ type Horarias struct {
 	Precio         map[string]float64
 	Duo            *Duo
 	Latino         *CuentaI
+	LatinoBE       *CuentaI // se sumo el 2026-12-30
 	Falla, Aviso   int64
 }
 
@@ -155,6 +157,9 @@ func pesosDelDia(dia time.Time, ss []string) (map[string]float64, error) {
 
 // horarias baja todo primero y recien despues toca las cuentas. Si algo falla no frena al resto del bot.
 func (e *EstadoI) horarias() (aviso string) {
+	if e.Horas != nil && e.Horas.LatinoBE == nil {
+		e.Horas.LatinoBE = cuentaLat()
+	}
 	now := ahora().UnixMilli()
 	ult := now - now%hora
 	if e.Horas != nil && e.Horas.Ultima >= ult {
@@ -165,7 +170,7 @@ func (e *EstadoI) horarias() (aviso string) {
 	if nueva {
 		h = &Horarias{Inicio: ult - atrasIni, Ultima: ult - atrasIni, Precio: map[string]float64{},
 			Duo:    &Duo{C: Nueva(), Reb: map[string]*PosI{}},
-			Latino: &CuentaI{Saldo: capital, Pos: map[string]*PosI{}, Lotes: map[string]Lote{}}}
+			Latino: cuentaLat()}
 	}
 	fallo := func(err error) string {
 		fmt.Println("duo y latino:", err)
@@ -268,7 +273,15 @@ func (e *EstadoI) pasoHora(t int64, v map[string][]Vela, d *decision) {
 		p[s] = fin2(x).C
 	}
 	e.pasoDuo(t, v, d)
-	e.pasoLatino(t, v, d)
+	if h.LatinoBE == nil {
+		h.LatinoBE = cuentaLat()
+	}
+	e.pasoLatino("latino", h.Latino, false, t, v, d)
+	e.pasoLatino("latino_be", h.LatinoBE, true, t, v, d)
+}
+
+func cuentaLat() *CuentaI {
+	return &CuentaI{Saldo: capital, Pos: map[string]*PosI{}, Lotes: map[string]Lote{}}
 }
 
 func (e *EstadoI) pasoDuo(t int64, v map[string][]Vela, d *decision) {
@@ -382,8 +395,8 @@ func (e *EstadoI) pasoDuo(t int64, v map[string][]Vela, d *decision) {
 	}
 }
 
-func (e *EstadoI) pasoLatino(t int64, v map[string][]Vela, d *decision) {
-	p, a := e.Horas.Precio, e.Horas.Latino
+func (e *EstadoI) pasoLatino(n string, a *CuentaI, be bool, t int64, v map[string][]Vela, d *decision) {
+	p := e.Horas.Precio
 	if a.Terminada {
 		return
 	}
@@ -398,7 +411,7 @@ func (e *EstadoI) pasoLatino(t int64, v map[string][]Vela, d *decision) {
 			a.Ganadas++
 		}
 		delete(a.Pos, s)
-		e.anotar(Op{T: t, Cuenta: "latino", Moneda: s, Que: que, Precio: px, USD: x.USD, Neto: x.Neto + g, Cierre: true})
+		e.anotar(Op{T: t, Cuenta: n, Moneda: s, Que: que, Precio: px, USD: x.USD, Neto: x.Neto + g, Cierre: true})
 	}
 	for _, s := range claves(a.Pos) {
 		x, u := a.Pos[s], fin2(v[s])
@@ -411,8 +424,24 @@ func (e *EstadoI) pasoLatino(t int64, v map[string][]Vela, d *decision) {
 			if x.Lado*(u.O-x.Stop) < 0 {
 				px = u.O
 			}
-			cerrar(s, "STOP", px)
-		} else if x.Lado*(aFavor-x.Obj) >= 0 {
+			if x.Mitad {
+				cerrar(s, "BREAK EVEN", px)
+			} else {
+				cerrar(s, "STOP", px)
+			}
+			continue
+		}
+		if m := x.Entrada + x.Lado*x.R; be && !x.Mitad && x.Lado*(aFavor-m) >= 0 {
+			q := x.USD / 2
+			g := x.Lado*(m/x.Entrada-1)*q - q*costoLat
+			a.Saldo += g
+			a.Costos += q * costoLat
+			x.USD -= q
+			x.Neto += g
+			x.Mitad, x.Stop = true, x.Entrada
+			e.anotar(Op{T: t, Cuenta: n, Moneda: s, Que: "CIERRA MITAD Y STOP A LA ENTRADA", Precio: m, USD: q, Neto: g})
+		}
+		if x.Lado*(aFavor-x.Obj) >= 0 {
 			cerrar(s, "OBJETIVO", x.Obj)
 		}
 	}
@@ -439,7 +468,7 @@ func (e *EstadoI) pasoLatino(t int64, v map[string][]Vela, d *decision) {
 		if y.lado < 0 {
 			q = "VENDE EN CORTO"
 		}
-		e.anotar(Op{T: t, Cuenta: "latino", Moneda: y.s, Que: q, Precio: px, USD: u})
+		e.anotar(Op{T: t, Cuenta: n, Moneda: y.s, Que: q, Precio: px, USD: u})
 	}
 }
 
@@ -471,6 +500,11 @@ func (e *EstadoI) monedasAbiertas() []string {
 		for s := range h.Latino.Pos {
 			m[s] = true
 		}
+		if h.LatinoBE != nil {
+			for s := range h.LatinoBE.Pos {
+				m[s] = true
+			}
+		}
 	}
 	return claves(m)
 }
@@ -495,8 +529,12 @@ func resumenHoras(e *EstadoI, p map[string]float64) string {
 		return t
 	}
 	d, l := h.Duo, h.Latino
-	return linea("duo", d.Valor(p), d.Ops, d.Ganadas, len(d.C.Pos)+len(d.Reb), d.C.Terminada) +
+	t := linea("duo", d.Valor(p), d.Ops, d.Ganadas, len(d.C.Pos)+len(d.Reb), d.C.Terminada) +
 		linea("latino", l.Valor(p), l.Ops, l.Ganadas, len(l.Pos), l.Terminada)
+	if b := h.LatinoBE; b != nil {
+		t += linea("latino_be", b.Valor(p), b.Ops, b.Ganadas, len(b.Pos), b.Terminada)
+	}
+	return t
 }
 
 func posicionesH(e *EstadoI, p map[string]float64) string {
@@ -514,13 +552,25 @@ func posicionesH(e *EstadoI, p map[string]float64) string {
 		x := h.Duo.Reb[s]
 		l = append(l, fmt.Sprintf("duo rebote %s: entro %.6g, ahora %.6g (%+.2f%%), vende %s", s, x.Entrada, p[s], (p[s]/x.Entrada-1)*100, time.UnixMilli(x.Desde+duraReb).In(arg).Format("02/01 15:04")))
 	}
-	for _, s := range claves(h.Latino.Pos) {
-		x := h.Latino.Pos[s]
-		q := "compra"
-		if x.Lado < 0 {
-			q = "corto"
+	for _, n := range []string{"latino", "latino_be"} {
+		a := h.Latino
+		if n == "latino_be" {
+			a = h.LatinoBE
 		}
-		l = append(l, fmt.Sprintf("latino %s %s: entro %.6g, ahora %.6g (%+.2f%%), stop %.6g, objetivo %.6g", q, s, x.Entrada, p[s], x.Lado*(p[s]/x.Entrada-1)*100, x.Stop, x.Obj))
+		if a == nil {
+			continue
+		}
+		for _, s := range claves(a.Pos) {
+			x := a.Pos[s]
+			q := "compra"
+			if x.Lado < 0 {
+				q = "corto"
+			}
+			if x.Mitad {
+				q += " (queda la mitad)"
+			}
+			l = append(l, fmt.Sprintf("%s %s %s: entro %.6g, ahora %.6g (%+.2f%%), stop %.6g, objetivo %.6g", n, q, s, x.Entrada, p[s], x.Lado*(p[s]/x.Entrada-1)*100, x.Stop, x.Obj))
+		}
 	}
 	return strings.Join(l, "\n")
 }

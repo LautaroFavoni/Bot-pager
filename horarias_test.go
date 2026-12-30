@@ -166,3 +166,43 @@ func TestLatinoYDuo(t *testing.T) {
 	igual(t, "stop tendencia", e.Horas.Duo.C.Efectivo, 100-10*(1+costo)+7.9*(1-costo))
 	igual(t, "neto anotado", e.Ops[len(e.Ops)-1].Neto, e.Horas.Duo.C.Efectivo-100)
 }
+
+func TestLatinoBE(t *testing.T) {
+	arma := func(lado float64) (*EstadoI, func(h int64, o, hi, l, c float64)) {
+		e := nuevoI()
+		// estado de la version anterior: sin latino_be
+		e.Horas = &Horarias{Precio: map[string]float64{}, Duo: &Duo{C: Nueva(), Reb: map[string]*PosI{}}, Latino: cuentaLat()}
+		vela := func(h int64, o, hi, l, c float64) map[string][]Vela {
+			return map[string][]Vela{"SOL": {{0, o, hi, l, c, 1}}}
+		}
+		e.pasoHora(diaMs, vela(0, 100, 100, 100, 100), &decision{lat: []senalLat{{"SOL", lado, 4}}})
+		return e, func(h int64, o, hi, l, c float64) { e.pasoHora(diaMs+h*hora, vela(h, o, hi, l, c), nil) }
+	}
+	com := 2 * 25 * costoLat
+	// compra: mitad a 106, vuelve a la entrada
+	e, p := arma(1)
+	p(1, 100, 107, 99, 105)
+	b := e.Horas.LatinoBE
+	if x := b.Pos["SOL"]; x == nil || !x.Mitad || x.Stop != 100 || x.USD != 12.5 || e.Horas.Latino.Pos["SOL"].Mitad {
+		t.Fatal("no cerro la mitad", x)
+	}
+	p(2, 105, 105, 99, 101)
+	igual(t, "mitad y break even", b.Saldo, 100-com+12.5*.06)
+	igual(t, "neto anotado", e.Ops[len(e.Ops)-1].Neto, b.Saldo-100)
+	if b.Ops != 1 || b.Ganadas != 1 || e.Horas.Latino.Pos["SOL"] == nil {
+		t.Fatal("latino no tenia que salir", b)
+	}
+	// corto: mitad a 94 y objetivo a 88 en la misma hora
+	e, p = arma(-1)
+	p(1, 100, 101, 87, 90)
+	igual(t, "corto al objetivo", e.Horas.LatinoBE.Saldo, 100-com+12.5*.06+12.5*.12)
+	igual(t, "latino igual que antes", e.Horas.Latino.Saldo, 100-com+25*.12)
+	// stop y mitad en la misma hora: cuenta el stop
+	e, p = arma(1)
+	p(1, 100, 107, 93, 100)
+	igual(t, "stop primero", e.Horas.LatinoBE.Saldo, 100-com-25*.06)
+	igual(t, "stop igual en las dos", e.Horas.Latino.Saldo, e.Horas.LatinoBE.Saldo)
+	if x := resumenHoras(e, nil); !strings.Contains(x, "latino_be: $98.45 | 1 cerradas") {
+		t.Fatal(x)
+	}
+}
