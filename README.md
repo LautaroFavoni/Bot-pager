@@ -37,9 +37,10 @@ Costo por lado: 0,07% (futuros) y 0,10% en la grilla. Se cierran si bajan a USD 
 | grilla | 15 min | 10 compras de BTC cada 2% de baja; vende 2% arriba; sin stop |
 | azar | 1 h | entra al azar: es la vara de comparación |
 
-Tres cuentas más, sobre las 20 monedas, que se revisan en cada cierre de hora (`duo` y `latino` arrancaron 24 horas atrás):
+Cuatro cuentas más, sobre las 20 monedas, que se revisan en cada cierre de hora (`duo` y `latino` arrancaron 24 horas atrás):
 
 - `duo`: la regla de tendencia y, con los dólares libres, compras de 12,5% (hasta 4) cuando una moneda cae en una hora más de 6 desvíos con el triple de volumen; vende a las 24 h. Costo 0,15% por lado.
+- `duo_re`: como `duo`, pero la compra tras la caída es de 8,3% y suma hasta dos recompras iguales si la moneda baja 1 y 2 movimientos diarios normales desde la primera. Vende todo a las 24 h de la primera compra. Empezó el 30/12/2026.
 - `latino`: indicadores de TradingLatino en velas diarias. Entra a favor de las EMAs 10/55 cuando gira el Squeeze Momentum con ADX sobre 23 y subiendo; stop 1,5 ATR, objetivo 3 ATR; 25% por posición, compra y corto. Costo 0,10% por lado, sin financiación. Usa sólo los indicadores: no mira soportes ni volumen por precio.
 - `latino_be`: mismas entradas que `latino`. Cuando la ganancia llega a 1,5 ATR (lo que arriesgaba) cierra la mitad y mueve el stop a la entrada; el resto va al objetivo de 3 ATR. Empezó el 30/12/2026.
 

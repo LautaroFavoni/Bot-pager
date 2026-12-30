@@ -55,6 +55,9 @@ type PosI struct {
 	Velas, Maximo int
 	Desde         int64
 	Neto          float64 // resultado acumulado de esta operacion
+	// solo duo_re: precio y tamaño de la primera compra, movimiento diario normal y recompras ya intentadas
+	Base, Unidad, Mov float64 `json:",omitempty"`
+	Recompras         int     `json:",omitempty"`
 }
 type Lote struct{ Cant, Venta, Costo float64 }
 type CuentaI struct {

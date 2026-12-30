@@ -10,13 +10,16 @@ import (
 
 // duo y latino: 20 monedas, se procesan en cada cierre de hora.
 // duo = la regla de tendencia mas compras despues de caidas violentas, en una sola cuenta y sin deuda.
+// duo_re = duo con compras de 8,3% y hasta dos recompras, a 1 y 2 movimientos diarios normales de baja.
 // latino = indicadores de TradingLatino en velas diarias, compra y vende en corto.
 // latino_be = las mismas entradas; al ganar lo que arriesgaba cierra la mitad y mueve el stop a la entrada.
 const (
-	horasReb   = 720   // ventana para medir el movimiento y el volumen normales
-	caidaReb   = 6.0   // desvios que tiene que caer en una hora
-	volReb     = 3.0   // veces el volumen normal
-	parteReb   = 0.125 // del total por compra
+	horasReb   = 720      // ventana para medir el movimiento y el volumen normales
+	caidaReb   = 6.0      // desvios que tiene que caer en una hora
+	volReb     = 3.0      // veces el volumen normal
+	parteReb   = 0.125    // del total por compra
+	parteRe    = 1.0 / 12 // duo_re: hasta 3 compras de este tamaño por moneda
+	maxRecomp  = 2
 	maxReb     = 4
 	duraReb    = 24 * hora
 	costoLat   = 0.001 // por lado
@@ -36,6 +39,7 @@ type Horarias struct {
 	Inicio, Ultima int64 // horas de cierre, en ms
 	Precio         map[string]float64
 	Duo            *Duo
+	DuoRe          *Duo // se sumo el 2026-12-30
 	Latino         *CuentaI
 	LatinoBE       *CuentaI // se sumo el 2026-12-30
 	Falla, Aviso   int64
@@ -120,21 +124,21 @@ func senalLatino(v []Vela) (lado, at float64) {
 	return 0, at
 }
 
-// caida dice cuantos desvios cayo la ultima hora, o 0 si no es una caida violenta con volumen.
-func caida(v []Vela) float64 {
+// caida dice cuantos desvios cayo la ultima hora, o 0 si no es una caida violenta con volumen, y el desvio de una hora.
+func caida(v []Vela) (k, sd float64) {
 	if len(v) < horasReb+2 {
-		return 0
+		return 0, 0
 	}
 	w := v[len(v)-horasReb-2:]
 	r, vol := retornos(cierres(w)), 0.0
 	for _, x := range w[1 : len(w)-1] {
 		vol += x.V / horasReb
 	}
-	sd := desvio(r[:horasReb])
+	sd = desvio(r[:horasReb])
 	if u := fin2(v); sd > 0 && vol > 0 && u.V > volReb*vol && fin(r) < -caidaReb*sd {
-		return -fin(r) / sd
+		return -fin(r) / sd, sd
 	}
-	return 0
+	return 0, sd
 }
 
 func pesosDelDia(dia time.Time, ss []string) (map[string]float64, error) {
@@ -157,6 +161,9 @@ func pesosDelDia(dia time.Time, ss []string) (map[string]float64, error) {
 
 // horarias baja todo primero y recien despues toca las cuentas. Si algo falla no frena al resto del bot.
 func (e *EstadoI) horarias() (aviso string) {
+	if e.Horas != nil && e.Horas.DuoRe == nil {
+		e.Horas.DuoRe = duoNuevo()
+	}
 	if e.Horas != nil && e.Horas.LatinoBE == nil {
 		e.Horas.LatinoBE = cuentaLat()
 	}
@@ -169,7 +176,7 @@ func (e *EstadoI) horarias() (aviso string) {
 	h := e.Horas
 	if nueva {
 		h = &Horarias{Inicio: ult - atrasIni, Ultima: ult - atrasIni, Precio: map[string]float64{},
-			Duo:    &Duo{C: Nueva(), Reb: map[string]*PosI{}},
+			Duo:    duoNuevo(),
 			Latino: cuentaLat()}
 	}
 	fallo := func(err error) string {
@@ -272,7 +279,11 @@ func (e *EstadoI) pasoHora(t int64, v map[string][]Vela, d *decision) {
 	for s, x := range v {
 		p[s] = fin2(x).C
 	}
-	e.pasoDuo(t, v, d)
+	if h.DuoRe == nil {
+		h.DuoRe = duoNuevo()
+	}
+	e.pasoDuo("duo", h.Duo, false, t, v, d)
+	e.pasoDuo("duo_re", h.DuoRe, true, t, v, d)
 	if h.LatinoBE == nil {
 		h.LatinoBE = cuentaLat()
 	}
@@ -280,12 +291,13 @@ func (e *EstadoI) pasoHora(t int64, v map[string][]Vela, d *decision) {
 	e.pasoLatino("latino_be", h.LatinoBE, true, t, v, d)
 }
 
+func duoNuevo() *Duo { return &Duo{C: Nueva(), Reb: map[string]*PosI{}} }
 func cuentaLat() *CuentaI {
 	return &CuentaI{Saldo: capital, Pos: map[string]*PosI{}, Lotes: map[string]Lote{}}
 }
 
-func (e *EstadoI) pasoDuo(t int64, v map[string][]Vela, d *decision) {
-	p, a := e.Horas.Precio, e.Horas.Duo
+func (e *EstadoI) pasoDuo(n string, a *Duo, re bool, t int64, v map[string][]Vela, d *decision) {
+	p := e.Horas.Precio
 	if a.C.Terminada {
 		return
 	}
@@ -302,18 +314,38 @@ func (e *EstadoI) pasoDuo(t int64, v map[string][]Vela, d *decision) {
 		neto := u - x.USD*(1+costo)
 		delete(a.Reb, s)
 		cerrada(neto)
-		e.anotar(Op{T: t, Cuenta: "duo", Moneda: s, Que: que, Precio: p[s], USD: u, Neto: neto, Cierre: true})
+		e.anotar(Op{T: t, Cuenta: n, Moneda: s, Que: que, Precio: p[s], USD: u, Neto: neto, Cierre: true})
 	}
 	venta := func(s, que string, usd, entrada float64, total bool) {
 		neto := usd*(1-costo) - usd/p[s]*entrada*(1+costo)
 		if total {
 			cerrada(neto)
 		}
-		e.anotar(Op{T: t, Cuenta: "duo", Moneda: s, Que: que, Precio: p[s], USD: usd, Neto: neto, Cierre: total})
+		e.anotar(Op{T: t, Cuenta: n, Moneda: s, Que: que, Precio: p[s], USD: usd, Neto: neto, Cierre: total})
 	}
 	for _, s := range claves(a.Reb) {
 		if t-a.Reb[s].Desde >= duraReb {
 			ventaReb(s, "VENDE A LAS 24 H")
+			continue
+		}
+		if x, u := a.Reb[s], fin2(v[s]); re && u.T >= x.Desde {
+			for x.Recompras < maxRecomp {
+				px := x.Base * (1 - float64(x.Recompras+1)*x.Mov)
+				if u.L > px {
+					break
+				}
+				x.Recompras++
+				px = math.Min(px, u.O)
+				q := math.Min(x.Unidad, a.C.Efectivo/(1+costo))
+				if q < minimo {
+					continue
+				}
+				a.C.Efectivo -= q * (1 + costo)
+				cant := x.USD/x.Entrada + q/px
+				x.USD += q
+				x.Entrada = x.USD / cant // promedio
+				e.anotar(Op{T: t, Cuenta: n, Moneda: s, Que: fmt.Sprintf("RECOMPRA %d", x.Recompras), Precio: px, USD: q})
+			}
 		}
 	}
 	dia := time.UnixMilli(t - 1).UTC().Format("2006-01-02")
@@ -368,30 +400,37 @@ func (e *EstadoI) pasoDuo(t int64, v map[string][]Vela, d *decision) {
 			case "VENDE", "REDUCE":
 				venta(y.Moneda, y.Que, y.USD, ent[y.Moneda], y.Que == "VENDE")
 			default:
-				e.anotar(Op{T: t, Cuenta: "duo", Moneda: y.Moneda, Que: y.Que + " TENDENCIA", Precio: y.Precio, USD: y.USD})
+				e.anotar(Op{T: t, Cuenta: n, Moneda: y.Moneda, Que: y.Que + " TENDENCIA", Precio: y.Precio, USD: y.USD})
 			}
 		}
 	}
 	type cand struct {
-		s string
-		k float64
+		s     string
+		k, sd float64
 	}
 	var cs []cand
 	for _, s := range claves(v) {
-		if k := caida(v[s]); k > 0 && a.Reb[s] == nil {
-			cs = append(cs, cand{s, k})
+		if k, sd := caida(v[s]); k > 0 && a.Reb[s] == nil {
+			cs = append(cs, cand{s, k, sd})
 		}
 	}
 	sort.SliceStable(cs, func(i, j int) bool { return cs[i].k > cs[j].k })
-	val := a.Valor(p)
+	val, tam := a.Valor(p), parteReb
+	if re {
+		tam = parteRe
+	}
 	for _, c := range cs {
-		u := math.Min(val*parteReb, a.C.Efectivo/(1+costo))
+		u := math.Min(val*tam, a.C.Efectivo/(1+costo))
 		if len(a.Reb) >= maxReb || u < minimo {
 			break
 		}
 		a.C.Efectivo -= u * (1 + costo)
-		a.Reb[c.s] = &PosI{Lado: 1, Entrada: p[c.s], USD: u, Desde: t}
-		e.anotar(Op{T: t, Cuenta: "duo", Moneda: c.s, Que: "COMPRA REBOTE", Precio: p[c.s], USD: u})
+		x := &PosI{Lado: 1, Entrada: p[c.s], USD: u, Desde: t}
+		if re {
+			x.Base, x.Unidad, x.Mov = p[c.s], u, c.sd*math.Sqrt(24)
+		}
+		a.Reb[c.s] = x
+		e.anotar(Op{T: t, Cuenta: n, Moneda: c.s, Que: "COMPRA REBOTE", Precio: p[c.s], USD: u})
 	}
 }
 
@@ -491,11 +530,16 @@ func (e *EstadoI) monedasAbiertas() []string {
 		m[s] = true
 	}
 	if h := e.Horas; h != nil {
-		for s := range h.Duo.C.Pos {
-			m[s] = true
-		}
-		for s := range h.Duo.Reb {
-			m[s] = true
+		for _, a := range []*Duo{h.Duo, h.DuoRe} {
+			if a == nil {
+				continue
+			}
+			for s := range a.C.Pos {
+				m[s] = true
+			}
+			for s := range a.Reb {
+				m[s] = true
+			}
 		}
 		for s := range h.Latino.Pos {
 			m[s] = true
@@ -529,8 +573,11 @@ func resumenHoras(e *EstadoI, p map[string]float64) string {
 		return t
 	}
 	d, l := h.Duo, h.Latino
-	t := linea("duo", d.Valor(p), d.Ops, d.Ganadas, len(d.C.Pos)+len(d.Reb), d.C.Terminada) +
-		linea("latino", l.Valor(p), l.Ops, l.Ganadas, len(l.Pos), l.Terminada)
+	t := linea("duo", d.Valor(p), d.Ops, d.Ganadas, len(d.C.Pos)+len(d.Reb), d.C.Terminada)
+	if d = h.DuoRe; d != nil {
+		t += linea("duo_re", d.Valor(p), d.Ops, d.Ganadas, len(d.C.Pos)+len(d.Reb), d.C.Terminada)
+	}
+	t += linea("latino", l.Valor(p), l.Ops, l.Ganadas, len(l.Pos), l.Terminada)
 	if b := h.LatinoBE; b != nil {
 		t += linea("latino_be", b.Valor(p), b.Ops, b.Ganadas, len(b.Pos), b.Terminada)
 	}
@@ -544,13 +591,23 @@ func posicionesH(e *EstadoI, p map[string]float64) string {
 	}
 	p = h.preciosH(p)
 	var l []string
-	for _, s := range claves(h.Duo.C.Pos) {
-		x := h.Duo.C.Pos[s]
-		l = append(l, fmt.Sprintf("duo tendencia %s: entro %.6g, ahora %.6g (%+.2f%%), stop %.6g", s, x.Entrada, p[s], (p[s]/x.Entrada-1)*100, x.Entrada*(1-stopPct)))
-	}
-	for _, s := range claves(h.Duo.Reb) {
-		x := h.Duo.Reb[s]
-		l = append(l, fmt.Sprintf("duo rebote %s: entro %.6g, ahora %.6g (%+.2f%%), vende %s", s, x.Entrada, p[s], (p[s]/x.Entrada-1)*100, time.UnixMilli(x.Desde+duraReb).In(arg).Format("02/01 15:04")))
+	for i, a := range []*Duo{h.Duo, h.DuoRe} {
+		n := []string{"duo", "duo_re"}[i]
+		if a == nil {
+			continue
+		}
+		for _, s := range claves(a.C.Pos) {
+			x := a.C.Pos[s]
+			l = append(l, fmt.Sprintf("%s tendencia %s: entro %.6g, ahora %.6g (%+.2f%%), stop %.6g", n, s, x.Entrada, p[s], (p[s]/x.Entrada-1)*100, x.Entrada*(1-stopPct)))
+		}
+		for _, s := range claves(a.Reb) {
+			x := a.Reb[s]
+			r := ""
+			if x.Recompras < maxRecomp && x.Mov > 0 {
+				r = fmt.Sprintf(", recompra en %.6g", x.Base*(1-float64(x.Recompras+1)*x.Mov))
+			}
+			l = append(l, fmt.Sprintf("%s rebote %s: $%.2f, promedio %.6g, ahora %.6g (%+.2f%%)%s, vende %s", n, s, x.USD, x.Entrada, p[s], (p[s]/x.Entrada-1)*100, r, time.UnixMilli(x.Desde+duraReb).In(arg).Format("02/01 15:04")))
+		}
 	}
 	for _, n := range []string{"latino", "latino_be"} {
 		a := h.Latino

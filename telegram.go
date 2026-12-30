@@ -96,7 +96,7 @@ func responder(e *EstadoI, txt string) string {
 		n := ahora().In(arg)
 		d := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, arg).UnixMilli()
 		t := "Cerradas hoy (sin contar lo abierto)"
-		for _, k := range append(append([]string(nil), nombresIntra...), "duo", "latino", "latino_be") {
+		for _, k := range append(append([]string(nil), nombresIntra...), "duo", "duo_re", "latino", "latino_be") {
 			c, s := 0, 0.0
 			for _, o := range e.Ops {
 				if o.Cuenta == k && o.Cierre && o.T >= d {
@@ -113,6 +113,7 @@ func responder(e *EstadoI, txt string) string {
 			t += "\n" + k + ": " + descIntra[k]
 		}
 		t += "\nduo: regla de tendencia mas compras tras caidas violentas (vende a las 24 h), 20 monedas" +
+			"\nduo_re: igual que duo, pero compra de a 8,3% y recompra hasta 2 veces si sigue cayendo" +
 			"\nlatino: Squeeze Momentum, ADX y EMAs 10/55 en velas diarias, compra y vende en corto, 20 monedas" +
 			"\nlatino_be: igual que latino, pero cierra la mitad al ganar lo que arriesgaba y mueve el stop a la entrada"
 		t += "\nmezcla: los $100 en partes iguales entre las intradia, sin azar" +

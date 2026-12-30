@@ -41,7 +41,7 @@ func TestSenalesIguales(t *testing.T) {
 		}
 		h := leerCSV(t, s+"_1h")
 		for i := horasReb + 2; i < len(h); i++ {
-			k := caida(h[i+1-(horasReb+2) : i+1])
+			k, _ := caida(h[i+1-(horasReb+2) : i+1])
 			w := esp[fmt.Sprintf("R%s%d", s, h[i].T)]
 			if math.Abs(k-w[0]) > 1e-6*math.Max(1, k) {
 				t.Fatal("rebote distinto", s, time.UnixMilli(h[i].T).UTC(), k, w)
@@ -205,4 +205,62 @@ func TestLatinoBE(t *testing.T) {
 	if x := resumenHoras(e, nil); !strings.Contains(x, "latino_be: $98.45 | 1 cerradas") {
 		t.Fatal(x)
 	}
+}
+
+func TestDuoRe(t *testing.T) {
+	e := nuevoI()
+	e.Horas = &Horarias{Precio: map[string]float64{}, Duo: duoNuevo(), Latino: cuentaLat()} // estado anterior: sin duo_re
+	var v []Vela
+	sig := func(o, l, c, vol float64) {
+		n := int64(len(v))
+		v = append(v, Vela{n * hora, o, math.Max(o, c), l, c, vol})
+	}
+	for i := 0; i < horasReb+1; i++ {
+		c := 100 + .5*float64(i%2)
+		sig(c, c, c, 10)
+	}
+	paso := func() int64 {
+		h := int64(len(v)) * hora
+		e.pasoHora(h, map[string][]Vela{"SOL": v}, nil)
+		return h
+	}
+	paso()
+	sig(100, 90, 90, 100) // caida violenta
+	t0 := paso()
+	a := e.Horas.DuoRe
+	x := a.Reb["SOL"]
+	if x == nil || x.Base != 90 || x.Recompras != 0 || e.Horas.Duo.Reb["SOL"] == nil {
+		t.Fatal("no compro", x)
+	}
+	igual(t, "tamaño", x.USD, 100./12)
+	n1, n2 := 90*(1-x.Mov), 90*(1-2*x.Mov)
+	sig(90, n1*1.0001, 90, 10)
+	paso()
+	if x.Recompras != 0 {
+		t.Fatal("recompro antes de tiempo")
+	}
+	sig(90, n1*.9999, 90, 10)
+	paso()
+	if x.Recompras != 1 {
+		t.Fatal("no recompro")
+	}
+	sig(n2*.99, n2*.98, 90, 10) // abre mas abajo que el nivel: compra a la apertura
+	paso()
+	sig(90, 40, 90, 10) // ya no quedan recompras
+	paso()
+	cant := 100. / 12 * (1/90. + 1/n1 + 1/(n2*.99))
+	igual(t, "invertido", x.USD, 25)
+	igual(t, "promedio", x.Entrada, 25/cant)
+	if x.Recompras != 2 || e.Horas.Duo.Reb["SOL"].USD != 12.5 {
+		t.Fatal("recompras de mas o cambio duo")
+	}
+	for int64(len(v))*hora < t0+duraReb {
+		sig(90, 90, 90, 10)
+		paso()
+	}
+	if len(a.Reb) != 0 || a.Ops != 1 || a.Ganadas != 1 {
+		t.Fatal("no vendio a las 24 horas de la primera", a)
+	}
+	igual(t, "saldo final", a.C.Efectivo, 100-25*(1+costo)+cant*90*(1-costo))
+	igual(t, "duo igual que antes", e.Horas.Duo.C.Efectivo, 100-2*12.5*costo)
 }
