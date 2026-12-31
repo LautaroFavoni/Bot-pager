@@ -264,3 +264,22 @@ func TestDuoRe(t *testing.T) {
 	igual(t, "saldo final", a.C.Efectivo, 100-25*(1+costo)+cant*90*(1-costo))
 	igual(t, "duo igual que antes", e.Horas.Duo.C.Efectivo, 100-2*12.5*costo)
 }
+
+func TestEmparejar(t *testing.T) {
+	h := &Horarias{Latino: cuentaLat(), LatinoBE: cuentaLat()}
+	h.emparejar()
+	h.Latino.Saldo = 99.975
+	h.Latino.Pos["SOL"] = &PosI{Lado: 1, Entrada: 100, USD: 25, R: 6, Stop: 94, Obj: 112}
+	h.emparejar()
+	igual(t, "saldo copiado", h.LatinoBE.Saldo, 99.975)
+	h.LatinoBE.Pos["SOL"].Stop = 100
+	if h.Latino.Pos["SOL"].Stop != 94 {
+		t.Fatal("comparten la posicion")
+	}
+	delete(h.LatinoBE.Pos, "SOL")
+	h.LatinoBE.Ops = 1 // ya opero: no se vuelve a copiar
+	h.emparejar()
+	if len(h.LatinoBE.Pos) != 0 {
+		t.Fatal("copio de nuevo")
+	}
+}

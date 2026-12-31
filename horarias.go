@@ -167,6 +167,9 @@ func (e *EstadoI) horarias() (aviso string) {
 	if e.Horas != nil && e.Horas.LatinoBE == nil {
 		e.Horas.LatinoBE = cuentaLat()
 	}
+	if e.Horas != nil {
+		e.Horas.emparejar()
+	}
 	now := ahora().UnixMilli()
 	ult := now - now%hora
 	if e.Horas != nil && e.Horas.Ultima >= ult {
@@ -289,6 +292,20 @@ func (e *EstadoI) pasoHora(t int64, v map[string][]Vela, d *decision) {
 	}
 	e.pasoLatino("latino", h.Latino, false, t, v, d)
 	e.pasoLatino("latino_be", h.LatinoBE, true, t, v, d)
+}
+
+// emparejar: si latino_be se instalo despues de la primera entrada de latino, la copia tal cual estaba.
+// Solo vale mientras latino no cerro nada y latino_be no opero nunca.
+func (h *Horarias) emparejar() {
+	a, b := h.Latino, h.LatinoBE
+	if b == nil || a.Ops > 0 || b.Ops > 0 || len(a.Pos) == 0 || len(b.Pos) > 0 || b.Saldo != capital {
+		return
+	}
+	b.Saldo, b.Costos = a.Saldo, a.Costos
+	for s, x := range a.Pos {
+		y := *x
+		b.Pos[s] = &y
+	}
 }
 
 func duoNuevo() *Duo { return &Duo{C: Nueva(), Reb: map[string]*PosI{}} }
